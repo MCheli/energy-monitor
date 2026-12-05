@@ -9,4 +9,4 @@ alembic>=1.13,<2.0
 # so this is the only DBAPI the image needs.
 psycopg2-binary>=2.9,<3
 # Caps keep a lockfile regeneration from jumping a major version unreviewed.
-cryptography>=42.0,<51
+cryptography>=51.0.0,<52
