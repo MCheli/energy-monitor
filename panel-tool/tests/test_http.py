@@ -79,6 +79,14 @@ def test_version_endpoint_matches_page_build_id(server: str) -> None:
     assert page.count(b"</head>") == 1
 
 
+def test_static_serves_only_shipped_files(server: str) -> None:
+    code, _, body = _get(server, "/static/version-check.js")
+    assert code == 200 and b"build-id" in body
+    for path in ("/static/../app/config.py", "/static/%2e%2e/app/config.py", "/static/nope.js"):
+        code, _, _ = _get(server, path)
+        assert code == 404
+
+
 def test_build_id_changes_with_static_files(tmp_path, monkeypatch) -> None:
     from app import server as srv
     (tmp_path / "index.html").write_text("<html><head></head></html>")

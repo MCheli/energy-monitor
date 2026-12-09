@@ -57,14 +57,19 @@ STATIC_TYPES = {
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
 
+def _static_files() -> dict[str, Path]:
+    """Every file under static/, keyed by its path relative to static/."""
+    return {p.relative_to(STATIC_DIR).as_posix(): p
+            for p in sorted(STATIC_DIR.rglob("*")) if p.is_file()}
+
+
 def _compute_build_id() -> str:
     """Short hash of everything under static/, so it changes exactly when the
     front end does. Computed once at start-up (static files ship in the image)."""
     h = hashlib.sha256()
-    for p in sorted(STATIC_DIR.rglob("*")):
-        if p.is_file():
-            h.update(p.relative_to(STATIC_DIR).as_posix().encode() + b"\0")
-            h.update(p.read_bytes())
+    for name, p in _static_files().items():
+        h.update(name.encode() + b"\0")
+        h.update(p.read_bytes())
     return h.hexdigest()[:12]
 
 
@@ -199,12 +204,10 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}")
 
     def _serve_static(self, name: str) -> None:
-        path = (STATIC_DIR / name).resolve()
-        try:
-            path.relative_to(STATIC_DIR.resolve())
-        except ValueError:
-            return self._send(403, {"error": "forbidden"})
-        if not path.exists() or path.is_dir():
+        # Look the name up in the files shipped under static/ rather than
+        # joining it onto a path, so a request can never reach outside it.
+        path = _static_files().get(name)
+        if path is None:
             return self._send(404, {"error": "not found"})
         ct = STATIC_TYPES.get(path.suffix.lower(), "application/octet-stream")
         body = path.read_bytes()
