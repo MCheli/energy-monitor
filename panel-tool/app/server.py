@@ -5,6 +5,7 @@ Routes:
   GET  /setup                  static setup.html (first-run / settings)
   GET  /static/*               static assets
   GET  /api/health             liveness + DB ping
+  GET  /api/version            front-end build id (open tabs reload when it changes)
   GET  /api/config-status      whether the app has been set up
   GET  /api/settings           current runtime settings (secrets redacted)
   POST /api/settings           update runtime settings
@@ -22,6 +23,7 @@ Routes:
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
 import logging
@@ -53,6 +55,28 @@ STATIC_TYPES = {
 # Largest request body we'll read. The biggest legitimate payload is a pasted
 # energy_meter.yaml in /api/settings, which is well under this.
 MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+def _compute_build_id() -> str:
+    """Short hash of everything under static/, so it changes exactly when the
+    front end does. Computed once at start-up (static files ship in the image)."""
+    h = hashlib.sha256()
+    for p in sorted(STATIC_DIR.rglob("*")):
+        if p.is_file():
+            h.update(p.relative_to(STATIC_DIR).as_posix().encode() + b"\0")
+            h.update(p.read_bytes())
+    return h.hexdigest()[:12]
+
+
+BUILD_ID = _compute_build_id()
+
+
+def _stamp_html(html: bytes) -> bytes:
+    """Put the build id and the inline version-check script into a page's <head>."""
+    script = (STATIC_DIR / "version-check.js").read_bytes()
+    stamp = (f'<meta name="build-id" content="{BUILD_ID}">\n<script>\n'.encode()
+             + script + b"</script>\n</head>")
+    return html.replace(b"</head>", stamp, 1)
 
 
 def _data_subpath(*parts: str) -> Path:
@@ -183,7 +207,10 @@ class Handler(BaseHTTPRequestHandler):
         if not path.exists() or path.is_dir():
             return self._send(404, {"error": "not found"})
         ct = STATIC_TYPES.get(path.suffix.lower(), "application/octet-stream")
-        self._send(200, path.read_bytes(), ct)
+        body = path.read_bytes()
+        if path.suffix.lower() == ".html":
+            body = _stamp_html(body)
+        self._send(200, body, ct)
 
     def _redirect(self, location: str) -> None:
         body = b""
@@ -214,6 +241,8 @@ class Handler(BaseHTTPRequestHandler):
                 with db.session() as s:
                     s.execute(db.select(db.AppSetting).limit(1))
                 return self._send(200, {"ok": True})
+            if path == "/api/version":
+                return self._send(200, {"build": BUILD_ID})
             if path == "/api/config-status":
                 return self._send(200, {"configured": db.is_configured(), "transport": client.transport_mode()})
             if path == "/api/settings":

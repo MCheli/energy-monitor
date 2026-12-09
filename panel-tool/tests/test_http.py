@@ -64,6 +64,31 @@ def test_health(server: str) -> None:
     assert json.loads(body) == {"ok": True}
 
 
+def test_version_endpoint_matches_page_build_id(server: str) -> None:
+    from app.server import BUILD_ID
+    code, headers, body = _get(server, "/api/version")
+    assert code == 200
+    assert headers["Cache-Control"] == "no-store"
+    assert json.loads(body) == {"build": BUILD_ID}
+    assert len(BUILD_ID) == 12
+
+    _, headers, page = _get(server, "/setup")
+    assert headers["Cache-Control"] == "no-store"
+    assert f'<meta name="build-id" content="{BUILD_ID}">'.encode() in page
+    assert b'fetch("/api/version"' in page
+    assert page.count(b"</head>") == 1
+
+
+def test_build_id_changes_with_static_files(tmp_path, monkeypatch) -> None:
+    from app import server as srv
+    (tmp_path / "index.html").write_text("<html><head></head></html>")
+    monkeypatch.setattr(srv, "STATIC_DIR", tmp_path)
+    first = srv._compute_build_id()
+    assert srv._compute_build_id() == first
+    (tmp_path / "app.js").write_text("console.log(1)")
+    assert srv._compute_build_id() != first
+
+
 def test_security_headers(server: str) -> None:
     _, headers, _ = _get(server, "/setup")
     assert headers["X-Content-Type-Options"] == "nosniff"
