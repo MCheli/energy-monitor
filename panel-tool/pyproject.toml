@@ -8,9 +8,8 @@ requires-python = "==3.11.*"
 # `uv sync --frozen`, so a rebuild never resolves anything new (an unpinned rebuild once
 # pulled SQLAlchemy 2.1 and crash-looped). tests/test_lockfile.py guards these rules.
 dependencies = [
-    # <2.1: SQLAlchemy 2.1 makes plain postgresql:// URLs use psycopg 3, but this
-    # image ships psycopg2-binary (crash: "No module named 'psycopg'").
-    "sqlalchemy==2.0.58,<2.1",
+    # Capped below 2.1 in [tool.uv] constraint-dependencies (see there).
+    "sqlalchemy==2.0.58",
     "alembic==1.20.1",
     # The Postgres driver. app/config.py rewrites postgresql:// to postgresql+psycopg2://,
     # so this is the only DBAPI the image needs.
@@ -26,6 +25,11 @@ dev = [
 [tool.uv]
 # An application, not a library: install its dependencies only, never the project itself.
 package = false
+# <2.1: SQLAlchemy 2.1 makes plain postgresql:// URLs use psycopg 3, but this image ships
+# psycopg2-binary (crash: "No module named 'psycopg'"). The cap lives here, not on the pin
+# above, because Dependabot rewrites the pin and drops anything after it; here it binds every
+# `uv lock`, so a bump past it can't resolve.
+constraint-dependencies = ["sqlalchemy<2.1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

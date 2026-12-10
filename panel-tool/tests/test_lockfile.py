@@ -15,19 +15,35 @@ def _norm(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _pyproject_deps():
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    deps = {}
-    for spec in data["project"]["dependencies"]:
+def _specs(specs):
+    out = {}
+    for spec in specs:
         m = re.match(r"^\s*([A-Za-z0-9._-]+)\s*(.*)$", spec)
-        assert m, f"pyproject.toml dependency is malformed: {spec!r}"
-        deps[_norm(m.group(1))] = m.group(2).replace(" ", "")
-    return deps
+        assert m, f"pyproject.toml requirement is malformed: {spec!r}"
+        out[_norm(m.group(1))] = m.group(2).replace(" ", "")
+    return out
+
+
+def _pyproject():
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+
+def _pyproject_deps():
+    return _specs(_pyproject()["project"]["dependencies"])
+
+
+def _pyproject_constraints():
+    """[tool.uv] constraint-dependencies: caps that bind every `uv lock`, where Dependabot's
+    pin rewrites can't drop them."""
+    return _specs(_pyproject().get("tool", {}).get("uv", {}).get("constraint-dependencies", []))
+
+
+def _lock():
+    return tomllib.loads((ROOT / "uv.lock").read_text())
 
 
 def _lock_packages():
-    data = tomllib.loads((ROOT / "uv.lock").read_text())
-    return {_norm(p["name"]): p for p in data["package"]}
+    return {_norm(p["name"]): p for p in _lock()["package"]}
 
 
 def _lockfile():
@@ -56,6 +72,11 @@ def test_every_lockfile_entry_is_pinned():
         for d in _lock_packages()[PROJECT]["metadata"]["requires-dist"]
     }
     assert locked == _pyproject_deps(), "uv.lock is stale: run `uv lock` and commit it"
+    lock_constraints = {
+        _norm(c["name"]): c.get("specifier", "").replace(" ", "")
+        for c in _lock().get("manifest", {}).get("constraints", [])
+    }
+    assert lock_constraints == _pyproject_constraints(), "uv.lock is stale: run `uv lock` and commit it"
 
 
 def test_postgres_driver_is_locked():
@@ -65,7 +86,9 @@ def test_postgres_driver_is_locked():
 def test_sqlalchemy_stays_below_2_1():
     major, minor = (int(x) for x in _lockfile()["sqlalchemy"].split(".")[:2])
     assert (major, minor) < (2, 1)
-    assert "<2.1" in _pyproject_deps()["sqlalchemy"], "pyproject.toml lost the SQLAlchemy <2.1 cap"
+    assert "<2.1" in _pyproject_constraints().get("sqlalchemy", ""), (
+        "pyproject.toml lost the SQLAlchemy <2.1 cap ([tool.uv] constraint-dependencies)"
+    )
 
 
 def test_direct_dependencies_are_capped():
