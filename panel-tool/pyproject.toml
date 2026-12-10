@@ -1,0 +1,31 @@
+[project]
+name = "panel-tool"
+version = "0.1.0"
+description = "Web UI for a CircuitSetup ESPHome energy meter: panel layout, CT calibration, YAML export."
+requires-python = "==3.11.*"
+# Pinned to the versions the image ships; Dependabot (uv ecosystem) bumps them and uv.lock.
+# Every runtime package, transitive ones included, is locked in uv.lock and installed with
+# `uv sync --frozen`, so a rebuild never resolves anything new (an unpinned rebuild once
+# pulled SQLAlchemy 2.1 and crash-looped). tests/test_lockfile.py guards these rules.
+dependencies = [
+    # <2.1: SQLAlchemy 2.1 makes plain postgresql:// URLs use psycopg 3, but this
+    # image ships psycopg2-binary (crash: "No module named 'psycopg'").
+    "sqlalchemy==2.0.58,<2.1",
+    "alembic==1.20.1",
+    # The Postgres driver. app/config.py rewrites postgresql:// to postgresql+psycopg2://,
+    # so this is the only DBAPI the image needs.
+    "psycopg2-binary==2.9.13",
+    "cryptography==51.0.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+]
+
+[tool.uv]
+# An application, not a library: install its dependencies only, never the project itself.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

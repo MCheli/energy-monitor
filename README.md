@@ -66,15 +66,16 @@ CI publishes the image as `ghcr.io/mcheli/panel-tool` from `main`. [`panel-tool/
 
 ### 3. Develop
 
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/); it installs the pinned Python (3.11.18) and the locked dependencies itself.
+
 ```bash
 cd panel-tool
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt pytest
-SECRET_KEY=dev-only-32+bytes-please \
-PANEL_TOOL_DATA_DIR=./data \
-  python -m app.server
-pytest -q
+make setup   # uv sync: .venv with the locked runtime + dev dependencies
+make run     # dev server on http://127.0.0.1:8000, SQLite under ./data
+make test    # pytest
 ```
+
+Dependencies live in `pyproject.toml` and are locked in `uv.lock`; after editing `pyproject.toml`, run `uv lock` and commit both.
 
 ## ESPHome firmware
 
@@ -104,7 +105,9 @@ energy-monitor/
     ├── docs/DEPLOYMENT.md             ← homelab install guide
     ├── scripts/import_panel_json.py   ← one-shot legacy importer
     ├── Dockerfile
-    └── requirements.txt
+    ├── Makefile                       ← setup / run / test (uv)
+    ├── pyproject.toml                 ← dependencies
+    └── uv.lock                        ← pinned lockfile
 ```
 
 ## Status

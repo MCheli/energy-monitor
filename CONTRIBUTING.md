@@ -4,14 +4,12 @@ Thanks for your interest. This is a small project, so this guide is short.
 
 ## Running locally
 
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/); it installs Python 3.11.18 and the locked dependencies itself.
+
 ```bash
 cd panel-tool
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt pytest
-PANEL_TOOL_DATA_DIR=./data \
-SECRET_KEY=local-dev-key-change-me-32+bytes \
-  python -m app.server
+make setup   # uv sync --frozen
+make run     # SQLite under ./data, dev-only SECRET_KEY unless you set one
 ```
 
 The app boots on `http://127.0.0.1:8000`. On first run you'll be redirected to `/setup` to enter your meter URL.
@@ -20,7 +18,7 @@ The app boots on `http://127.0.0.1:8000`. On first run you'll be redirected to `
 
 ```bash
 cd panel-tool
-pytest -q
+make test    # uv run pytest -q
 ```
 
 The tests use SQLite in a tmp dir. They don't talk to a real meter — `/api/state` is expected to return 502 when no device is reachable, and that's asserted.
@@ -31,7 +29,7 @@ You'll need a CircuitSetup 6-channel ESP32 energy meter (with or without the add
 
 ## Code style
 
-- Python: standard library + the four pinned deps in `requirements.txt`. Don't add new runtime dependencies casually.
+- Python: standard library + the four pinned deps in `pyproject.toml` (locked in `uv.lock`; run `uv lock` after changing them). Don't add new runtime dependencies casually.
 - Frontend: vanilla HTML/CSS/JS, no build step, no framework. The whole point of this tool is "open the file and read it" — keep it that way.
 - Comments: prefer none. If you must explain something, explain *why*, not *what*.
 
