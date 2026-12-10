@@ -23,8 +23,8 @@ updates:
       actions:
         patterns: ["*"]
 
-  # requirements.txt is the pinned lockfile compiled from requirements.in; app libraries move only here.
-  - package-ecosystem: pip
+  # uv.lock is the pinned lockfile resolved from pyproject.toml; app libraries move only here.
+  - package-ecosystem: uv
     directories:
       - "/panel-tool"
     schedule:

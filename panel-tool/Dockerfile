@@ -18,15 +18,22 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# requirements.txt is the pinned lockfile (compiled from requirements.in), so a rebuild never
-# pulls new library versions (an unpinned rebuild once pulled SQLAlchemy 2.1 and crash-looped).
-# --no-deps: install exactly the lockfile, nothing resolved at build time; pip check fails the
-# build if the lockfile is ever missing a dependency.
-COPY requirements.txt .
+# uv.lock is the pinned lockfile (generated from pyproject.toml), so a rebuild never pulls new
+# library versions (an unpinned rebuild once pulled SQLAlchemy 2.1 and crash-looped).
+# --frozen: install exactly the lockfile, nothing resolved at build time; pip check fails the
+# build if the installed set is ever inconsistent.
 # pip/setuptools/wheel are pin-bumped past the base image's copies (the old setuptools
 # vendors vulnerable wheel and jaraco.context).
-RUN pip install pip==26.3 setuptools==84.2.1 wheel==0.48.0 \
- && pip install --no-deps -r requirements.txt \
+# uv is bind-mounted from its pinned image for this step only, so it never lands in the image.
+# Packages go into the system interpreter (/usr/local), where pip put them before;
+# --inexact keeps the pip/setuptools/wheel above.
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af,source=/uv,target=/bin/uv \
+    --mount=type=bind,source=pyproject.toml,target=/app/pyproject.toml \
+    --mount=type=bind,source=uv.lock,target=/app/uv.lock \
+    pip install pip==26.3 setuptools==84.2.1 wheel==0.48.0 \
+ && UV_PROJECT_ENVIRONMENT=/usr/local UV_PYTHON=/usr/local/bin/python3 UV_PYTHON_DOWNLOADS=never \
+    UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_CACHE=1 \
+    uv sync --frozen --no-dev --no-install-project --inexact \
  && pip check
 
 COPY app ./app

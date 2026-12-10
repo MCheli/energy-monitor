@@ -1,28 +1,61 @@
-"""Guard: rebuilds must not drift. requirements.txt is installed with --no-deps, so every
-runtime package has to be pinned there, and the Postgres driver and SQLAlchemy cap that
-the 2026-10-31 crash-loop taught us about must stay in place."""
+"""Guard: rebuilds must not drift. The image installs uv.lock with `uv sync --frozen`, so every
+runtime package has to be locked there at one exact version and the lock has to match
+pyproject.toml, and the Postgres driver and SQLAlchemy cap that the 2026-10-31 crash-loop
+taught us about must stay in place."""
 
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = re.compile(r"^([A-Za-z0-9._-]+)==([^\s;]+)$")
+PROJECT = "panel-tool"
+
+
+def _norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _pyproject_deps():
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    deps = {}
+    for spec in data["project"]["dependencies"]:
+        m = re.match(r"^\s*([A-Za-z0-9._-]+)\s*(.*)$", spec)
+        assert m, f"pyproject.toml dependency is malformed: {spec!r}"
+        deps[_norm(m.group(1))] = m.group(2).replace(" ", "")
+    return deps
+
+
+def _lock_packages():
+    data = tomllib.loads((ROOT / "uv.lock").read_text())
+    return {_norm(p["name"]): p for p in data["package"]}
 
 
 def _lockfile():
-    pins = {}
-    for line in (ROOT / "requirements.txt").read_text().splitlines():
-        line = line.split("#", 1)[0].strip()
-        if not line:
+    """Exact versions of the runtime closure: what `uv sync --frozen --no-dev` installs."""
+    packages = _lock_packages()
+    pins, todo = {}, [d["name"] for d in packages[PROJECT].get("dependencies", [])]
+    while todo:
+        name = _norm(todo.pop())
+        if name in pins:
             continue
-        m = PIN.match(line)
-        assert m, f"requirements.txt line is not an exact pin: {line!r}"
-        pins[m.group(1).lower().replace("_", "-")] = m.group(2)
+        assert name in packages, f"{name} is a runtime dependency but is missing from uv.lock"
+        pins[name] = packages[name]["version"]
+        todo.extend(d["name"] for d in packages[name].get("dependencies", []))
     return pins
 
 
 def test_every_lockfile_entry_is_pinned():
-    assert _lockfile()
+    pins = _lockfile()
+    assert pins
+    for name, version in pins.items():
+        assert re.fullmatch(r"[0-9][0-9A-Za-z.+!-]*", version), f"{name} is not locked to one version: {version!r}"
+    # The lock must be generated from the current pyproject.toml (the old requirements.txt
+    # was compiled from requirements.in), or `uv sync --frozen` installs stale pins.
+    locked = {
+        _norm(d["name"]): d.get("specifier", "").replace(" ", "")
+        for d in _lock_packages()[PROJECT]["metadata"]["requires-dist"]
+    }
+    assert locked == _pyproject_deps(), "uv.lock is stale: run `uv lock` and commit it"
 
 
 def test_postgres_driver_is_locked():
@@ -32,10 +65,9 @@ def test_postgres_driver_is_locked():
 def test_sqlalchemy_stays_below_2_1():
     major, minor = (int(x) for x in _lockfile()["sqlalchemy"].split(".")[:2])
     assert (major, minor) < (2, 1)
+    assert "<2.1" in _pyproject_deps()["sqlalchemy"], "pyproject.toml lost the SQLAlchemy <2.1 cap"
 
 
 def test_direct_dependencies_are_capped():
-    for line in (ROOT / "requirements.in").read_text().splitlines():
-        line = line.split("#", 1)[0].strip()
-        if line:
-            assert "<" in line or "==" in line, f"requirements.in entry has no upper bound: {line!r}"
+    for name, spec in _pyproject_deps().items():
+        assert "<" in spec or "==" in spec, f"pyproject.toml dependency has no upper bound: {name}{spec}"
