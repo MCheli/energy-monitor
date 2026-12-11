@@ -56,6 +56,9 @@ STATIC_TYPES = {
 # energy_meter.yaml in /api/settings, which is well under this.
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
+# Settings holding a URL the server fetches from; only http(s) is accepted.
+URL_SETTINGS = ("esphome_url", "ha_url")
+
 
 def _static_files() -> dict[str, Path]:
     """Every file under static/, keyed by its path relative to static/."""
@@ -317,6 +320,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/settings":
                 body = self._read_json()
+                if not isinstance(body, dict):
+                    return self._send(400, {"error": "expected a JSON object"})
+                # URL settings must be http(s) — validate them all before
+                # storing anything so a bad request changes nothing.
+                for key in URL_SETTINGS:
+                    value = body.get(key)
+                    if value in (None, "", "__set__"):
+                        continue
+                    if not isinstance(value, str) or not client.is_http_url(value):
+                        return self._send(400, {"error": f"{key} must be an http:// or https:// URL"})
                 # Only allow keys we know about, to avoid the UI accidentally
                 # storing arbitrary data.
                 for key, value in body.items():
@@ -331,6 +344,10 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/panel":
                 body = self._read_json()
+                try:
+                    body = panel_mod.validate_panel(body)
+                except panel_mod.PanelValidationError as e:
+                    return self._send(400, {"error": str(e)})
                 db.save_panel(panel_mod.normalize_panel(body))
                 return self._send(200, {"ok": True})
             if path == "/api/log":
