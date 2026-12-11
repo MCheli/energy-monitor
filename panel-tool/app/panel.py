@@ -179,8 +179,8 @@ def _coerce_int(value: Any, field: str, lo: int, hi: int) -> int:
         n = value
     elif isinstance(value, float) and value.is_integer():
         n = int(value)
-    elif isinstance(value, str) and re.fullmatch(r"\s*-?\d{1,6}\s*", value):
-        n = int(value)
+    elif isinstance(value, str) and len(value) <= 32 and re.fullmatch(r"-?[0-9]{1,6}", value.strip()):
+        n = int(value.strip())
     else:
         raise PanelValidationError(f"{field}: expected an integer, got {value!r:.40}")
     if not lo <= n <= hi:
