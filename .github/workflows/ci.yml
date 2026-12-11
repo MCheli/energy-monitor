@@ -90,5 +90,6 @@ jobs:
           done
           docker logs smoke
           [ "$(docker inspect -f '{{.State.Health.Status}}' smoke)" = healthy ]
-          docker run --rm --entrypoint python "$IMAGE" -c "import setuptools, pip; print('setuptools', setuptools.__version__, 'pip', pip.__version__)"
+          # pip, setuptools and wheel are removed from the image (scanner findings, unused at runtime)
+          docker run --rm --entrypoint python "$IMAGE" -c "import importlib.util as u, sys; left = [m for m in ('pip', 'setuptools', 'wheel') if u.find_spec(m)]; print('left in image:', left); sys.exit(1 if left else 0)"
           docker image inspect -f 'image size: {{.Size}} bytes' "$IMAGE"
