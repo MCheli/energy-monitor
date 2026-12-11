@@ -145,6 +145,126 @@ def default_panel() -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Validation of client-supplied panel state (POST /api/panel)
+# ---------------------------------------------------------------------------
+
+class PanelValidationError(ValueError):
+    """A client-supplied panel field is the wrong type or out of range."""
+
+
+# Sane bounds. Residential panels top out well under 100 slots and 400 A
+# service; ports are the twelve CT inputs on the board.
+POS_RANGE = (1, 100)
+AMPERAGE_RANGE = (1, 400)
+PORT_RANGE = (min(PORT_TO_CHIP), max(PORT_TO_CHIP))
+MAX_CTS = 64
+MAX_BREAKERS_PER_SIDE = 100
+MAX_TEXT_LEN = 4000
+
+# CT ids are short slug-like strings ("ct3", "ct-13", "hot_water_heater").
+# They're rendered into HTML attributes and matched against breaker ctIds,
+# so pin them to a shape that can't carry markup.
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+_CT_TEXT_FIELDS = ("label", "tapeLabel", "model", "notes", "slug")
+_BK_TEXT_FIELDS = ("wireLabel", "houseLabel", "notes")
+
+
+def _coerce_int(value: Any, field: str, lo: int, hi: int) -> int:
+    """Accept an int (or an integral float / digit string) within [lo, hi]."""
+    if isinstance(value, bool):
+        raise PanelValidationError(f"{field}: expected an integer, got a boolean")
+    if isinstance(value, int):
+        n = value
+    elif isinstance(value, float) and value.is_integer():
+        n = int(value)
+    elif isinstance(value, str) and re.fullmatch(r"\s*-?\d{1,6}\s*", value):
+        n = int(value)
+    else:
+        raise PanelValidationError(f"{field}: expected an integer, got {value!r:.40}")
+    if not lo <= n <= hi:
+        raise PanelValidationError(f"{field}: {n} is outside {lo}–{hi}")
+    return n
+
+
+def _coerce_bool(value: Any, field: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise PanelValidationError(f"{field}: expected true/false, got {value!r:.40}")
+
+
+def _check_text(obj: dict[str, Any], keys: tuple[str, ...], where: str) -> None:
+    for key in keys:
+        if key not in obj or obj[key] is None and key == "slug":
+            continue
+        val = obj[key]
+        if not isinstance(val, str):
+            raise PanelValidationError(f"{where}.{key}: expected a string")
+        if len(val) > MAX_TEXT_LEN:
+            raise PanelValidationError(f"{where}.{key}: longer than {MAX_TEXT_LEN} characters")
+
+
+def _check_id(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not ID_RE.match(value):
+        raise PanelValidationError(f"{field}: must be 1–64 letters, digits, '_' or '-'")
+    return value
+
+
+def validate_panel(data: Any) -> dict[str, Any]:
+    """Type-check and coerce client-supplied panel state.
+
+    Raises PanelValidationError on anything malformed. Numeric fields come
+    back as real ints, so the stored panel never carries strings (or markup)
+    where the UI and the YAML export expect numbers. Missing fields are left
+    for normalize_panel() to default.
+    """
+    if not isinstance(data, dict):
+        raise PanelValidationError("panel: expected a JSON object")
+
+    if "cts" in data:
+        cts = data["cts"]
+        if not isinstance(cts, list) or len(cts) > MAX_CTS:
+            raise PanelValidationError(f"cts: expected a list of at most {MAX_CTS} CTs")
+        for i, ct in enumerate(cts):
+            where = f"cts[{i}]"
+            if not isinstance(ct, dict):
+                raise PanelValidationError(f"{where}: expected an object")
+            if "id" in ct:
+                _check_id(ct["id"], f"{where}.id")
+            if ct.get("port") in (None, ""):
+                if "port" in ct:
+                    ct["port"] = None
+            else:
+                ct["port"] = _coerce_int(ct["port"], f"{where}.port", *PORT_RANGE)
+            if "is240" in ct:
+                ct["is240"] = _coerce_bool(ct["is240"], f"{where}.is240")
+            _check_text(ct, _CT_TEXT_FIELDS, where)
+
+    for side in ("left", "right"):
+        if side not in data:
+            continue
+        breakers = data[side]
+        if not isinstance(breakers, list) or len(breakers) > MAX_BREAKERS_PER_SIDE:
+            raise PanelValidationError(f"{side}: expected a list of at most {MAX_BREAKERS_PER_SIDE} breakers")
+        for i, bk in enumerate(breakers):
+            where = f"{side}[{i}]"
+            if not isinstance(bk, dict):
+                raise PanelValidationError(f"{where}: expected an object")
+            if "pos" not in bk:
+                raise PanelValidationError(f"{where}.pos: required")
+            bk["pos"] = _coerce_int(bk["pos"], f"{where}.pos", *POS_RANGE)
+            if "amperage" in bk:
+                bk["amperage"] = _coerce_int(bk["amperage"], f"{where}.amperage", *AMPERAGE_RANGE)
+            if bk.get("ctId") is not None:
+                _check_id(bk["ctId"], f"{where}.ctId")
+            for flag in ("tiedToNext", "tied", "gfci"):
+                if flag in bk:
+                    bk[flag] = _coerce_bool(bk[flag], f"{where}.{flag}")
+            _check_text(bk, _BK_TEXT_FIELDS, where)
+    return data
+
+
 def normalize_panel(data: dict[str, Any]) -> dict[str, Any]:
     """Fill in any missing fields the UI expects. Tolerates older shapes."""
     if "cts" not in data:

@@ -52,8 +52,26 @@ def transport_mode(s: dict[str, str] | None = None) -> str:
 # Low-level HTTP
 # ---------------------------------------------------------------------------
 
+ALLOWED_URL_SCHEMES = ("http", "https")
+
+
+def is_http_url(url: str) -> bool:
+    """True for an absolute http(s) URL with a host. Anything else
+    (javascript:, data:, file:, ftp:, scheme-less) is refused — urllib would
+    happily open file:// and read local files."""
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        return False
+    return parts.scheme.lower() in ALLOWED_URL_SCHEMES and bool(parts.hostname)
+
+
 def _http(method: str, url: str, *, headers: dict[str, str] | None = None,
           body: bytes | None = None, timeout: int = TIMEOUT_SHORT) -> bytes:
+    # Defence in depth: settings are validated on save, but a value stored
+    # before that check existed must still never reach a non-http opener.
+    if not is_http_url(url):
+        raise DeviceError("Refusing a device URL that isn't http:// or https://. Fix it at /setup.")
     h = {"User-Agent": UA}
     if headers:
         h.update(headers)
@@ -239,6 +257,10 @@ def _ha_fetch_state(s: dict[str, str], panel_data: dict[str, Any]) -> dict[str, 
 def fetch_state(panel_data: dict[str, Any]) -> dict[str, Any]:
     s = _settings()
     mode = transport_mode(s)
+    url_key = {"homeassistant": "ha_url", "esphome": "esphome_url"}.get(mode)
+    if url_key and not is_http_url(s[url_key]):
+        # Per-sensor reads below swallow errors, so say so up front.
+        raise DeviceError(f"{url_key} isn't an http:// or https:// URL. Fix it at /setup.")
     if mode == "homeassistant":
         out = _ha_fetch_state(s, panel_data)
     elif mode == "esphome":
