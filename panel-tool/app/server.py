@@ -330,6 +330,13 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     if not isinstance(value, str) or not client.is_http_url(value):
                         return self._send(400, {"error": f"{key} must be an http:// or https:// URL"})
+                # The stored HA token belongs to the stored HA URL: a new URL
+                # needs its token sent along, otherwise the old one is dropped.
+                new_ha_url = body.get("ha_url")
+                if (isinstance(new_ha_url, str) and new_ha_url != "__set__"
+                        and new_ha_url.rstrip("/") != (db.get_setting("ha_url") or "").rstrip("/")
+                        and body.get("ha_token") in (None, "", "__set__")):
+                    body = {**body, "ha_token": ""}
                 # Only allow keys we know about, to avoid the UI accidentally
                 # storing arbitrary data.
                 for key, value in body.items():

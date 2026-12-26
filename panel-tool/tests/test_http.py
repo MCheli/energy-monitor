@@ -128,6 +128,28 @@ def test_settings_round_trip_with_redaction(server: str) -> None:
     assert settings["ha_token"] == "__set__"
 
 
+def _ha_token_state(base: str) -> str:
+    return json.loads(_get(base, "/api/settings")[2]).get("ha_token") or ""
+
+
+def test_ha_token_is_tied_to_ha_url(server: str) -> None:
+    _post(server, "/api/settings", {"ha_url": "http://ha.local:8123", "ha_token": "tok-xyz"})
+    assert _ha_token_state(server) == "__set__"
+    # Same URL again (as the setup form sends it), other settings: token stays.
+    _post(server, "/api/settings", {"ha_url": "http://ha.local:8123/", "ha_token": "__set__"})
+    _post(server, "/api/settings", {"voltage_default": "120"})
+    assert _ha_token_state(server) == "__set__"
+    # New URL without a token: the old token is dropped.
+    code, _ = _post(server, "/api/settings", {"ha_url": "http://other.local:8123"})
+    assert code == 200
+    assert _ha_token_state(server) == ""
+    # New URL with its token: stored.
+    _post(server, "/api/settings", {"ha_url": "http://ha.local:8123", "ha_token": "tok-2"})
+    assert _ha_token_state(server) == "__set__"
+    from app import db
+    assert db.get_setting("ha_token") == "tok-2"
+
+
 def test_root_serves_index_after_configure(server: str) -> None:
     _post(server, "/api/settings", {"esphome_url": "http://meter.local"})
     code, _, body = _get(server, "/")
