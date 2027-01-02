@@ -1,6 +1,6 @@
 # Pin the Python patch release and the Debian release so a base-image retag can't
 # silently move us; Dependabot bumps the patch, the weekly rebuild re-pulls it for OS fixes.
-FROM python:3.11.18-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS base
+FROM python:3.11.18-slim-trixie@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
